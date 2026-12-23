@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react"
-import { Download, FileSpreadsheet } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { api, ApiError, toLocalInput, type EventSummary } from "@/lib/api"
+import { api, REPEAT_LABELS, toLocalInput, type EventSummary, type Repeat, type RequestType } from "@/lib/api"
 
 type Props = {
   open: boolean
@@ -15,64 +15,67 @@ type Props = {
   onSaved: () => void
 }
 
-const TEMPLATE = "Client Name,Operator,Phone,Account Number,Notes\nAcme Corp,jdoe,+1 555 0100,AC-1001,Quarterly review\n"
-
-function downloadTemplate() {
-  const url = URL.createObjectURL(new Blob([TEMPLATE], { type: "text/csv" }))
-  const a = Object.assign(document.createElement("a"), { href: url, download: "event-clients-template.csv" })
-  a.click()
-  URL.revokeObjectURL(url)
-}
+const EMPTY = { request_id: "", name: "", description: "", start_at: "", end_at: "", repeat: "none" as Repeat }
+const repeatItems = Object.entries(REPEAT_LABELS).map(([value, label]) => ({ value, label }))
 
 export default function EventFormDialog({ open, event, onOpenChange, onSaved }: Props) {
-  const [id, setId] = useState<number | null>(null)
-  const [form, setForm] = useState({ name: "", description: "", start_at: "", end_at: "" })
-  const [file, setFile] = useState<File | null>(null)
-  const [errors, setErrors] = useState<string[]>([])
+  const [form, setForm] = useState(EMPTY)
+  const [requests, setRequests] = useState<RequestType[]>([])
+  const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
 
-  const locked = !!event && event.status !== "scheduled"
+  const started = !!event && event.status !== "scheduled"
 
   useEffect(() => {
     if (!open) return
-    setId(event?.id ?? null)
+    api.get<RequestType[]>("/admin/requests").then(setRequests).catch(() => {})
     setForm(
       event
-        ? { name: event.name, description: event.description, start_at: toLocalInput(event.start_at), end_at: toLocalInput(event.end_at) }
-        : { name: "", description: "", start_at: "", end_at: "" },
+        ? {
+            request_id: event.request_id ? String(event.request_id) : "",
+            name: event.name,
+            description: event.description,
+            start_at: toLocalInput(event.start_at),
+            end_at: toLocalInput(event.end_at),
+            repeat: event.repeat,
+          }
+        : EMPTY,
     )
-    setFile(null)
-    setErrors([])
+    setError("")
   }, [open, event])
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }))
 
+  const pickRequest = (id: string | null) => {
+    if (!id) return
+    const prevName = requests.find((r) => String(r.id) === form.request_id)?.name
+    const next = requests.find((r) => String(r.id) === id)
+    // Keep a custom name; otherwise follow the selected request.
+    setForm((f) => ({ ...f, request_id: id, name: !f.name || f.name === prevName ? (next?.name ?? f.name) : f.name }))
+  }
+
+  const selected = requests.find((r) => String(r.id) === form.request_id)
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setErrors([])
-    if (!id && !file) return setErrors(["Please attach the client CSV/Excel file."])
+    if (!form.request_id) return setError("Please choose a request.")
     setSaving(true)
+    setError("")
     try {
-      const body = { ...form, start_at: new Date(form.start_at).toISOString(), end_at: new Date(form.end_at).toISOString() }
-      let eventId = id
-      if (eventId) await api.put(`/admin/events/${eventId}`, body)
-      else {
-        eventId = (await api.post<{ id: number }>("/admin/events", body)).id
-        setId(eventId)
+      const body = {
+        ...form,
+        request_id: Number(form.request_id),
+        start_at: new Date(form.start_at).toISOString(),
+        end_at: new Date(form.end_at).toISOString(),
       }
-      if (file) {
-        const fd = new FormData()
-        fd.append("file", file)
-        const r = await api.post<{ imported: number; operators: number }>(`/admin/events/${eventId}/upload`, fd)
-        toast.success(`Imported ${r.imported} client(s) for ${r.operators} operator(s)`)
-      } else toast.success("Event saved")
+      if (event) await api.put(`/admin/events/${event.id}`, body)
+      else await api.post("/admin/events", body)
+      toast.success("Task saved")
       onSaved()
       onOpenChange(false)
     } catch (err) {
-      const e = err as ApiError
-      setErrors([e.message, ...(e.details ?? [])])
-      onSaved()
+      setError((err as Error).message)
     } finally {
       setSaving(false)
     }
@@ -82,15 +85,41 @@ export default function EventFormDialog({ open, event, onOpenChange, onSaved }: 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{id ? "Edit event" : "New event"}</DialogTitle>
+          <DialogTitle>{event ? "Edit task" : "New task"}</DialogTitle>
           <DialogDescription>
-            Operators see their task list from the start time. Open tasks trigger reminders at the end time.
+            At the start time every client with this request is added to their operator's task list. Open items trigger reminders at the end time.
           </DialogDescription>
         </DialogHeader>
         <form id="event-form" onSubmit={submit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="ev-name">Event name</Label>
-            <Input id="ev-name" required value={form.name} onChange={set("name")} placeholder="Q1 Client Outreach" />
+            <Label>Request</Label>
+            <Select
+              value={form.request_id || null}
+              onValueChange={(v) => pickRequest(v as string | null)}
+              items={requests.map((r) => ({ value: String(r.id), label: r.name }))}
+              disabled={started}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder={requests.length ? "Choose a request" : "No requests yet — add them in Clients"} />
+              </SelectTrigger>
+              <SelectContent>
+                {requests.map((r) => (
+                  <SelectItem key={r.id} value={String(r.id)}>
+                    {r.name}
+                    <span className="ml-auto pl-3 text-xs text-muted-foreground">{r.clients} client{r.clients === 1 ? "" : "s"}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selected && (
+              <p className="text-xs text-muted-foreground">
+                {selected.clients} active client{selected.clients === 1 ? "" : "s"} currently need {selected.name}.
+              </p>
+            )}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="ev-name">Task list name</Label>
+            <Input id="ev-name" required value={form.name} onChange={set("name")} placeholder="Tax 1 filing" />
           </div>
           <div className="space-y-2">
             <Label htmlFor="ev-desc">Description</Label>
@@ -99,48 +128,34 @@ export default function EventFormDialog({ open, event, onOpenChange, onSaved }: 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label htmlFor="ev-start">Start</Label>
-              <Input id="ev-start" type="datetime-local" required value={form.start_at} onChange={set("start_at")} disabled={locked} />
+              <Input id="ev-start" type="datetime-local" required value={form.start_at} onChange={set("start_at")} disabled={started} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="ev-end">End</Label>
               <Input id="ev-end" type="datetime-local" required value={form.end_at} onChange={set("end_at")} />
             </div>
           </div>
-          {!locked && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="ev-file">Clients file {id && <span className="font-normal text-muted-foreground">(replaces existing)</span>}</Label>
-                <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={downloadTemplate}>
-                  <Download /> Template
-                </Button>
-              </div>
-              <label
-                htmlFor="ev-file"
-                className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed p-3 text-sm transition-colors hover:bg-muted/50"
-              >
-                <FileSpreadsheet className="size-5 text-muted-foreground" />
-                <span className={file ? "" : "text-muted-foreground"}>{file ? file.name : "Choose a .csv or .xlsx file"}</span>
-              </label>
-              <input id="ev-file" type="file" accept=".csv,.xlsx" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <div className="space-y-2">
+            <Label>Repeat</Label>
+            <Select value={form.repeat} onValueChange={(v) => v && setForm((f) => ({ ...f, repeat: v as Repeat }))} items={repeatItems}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {repeatItems.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {form.repeat !== "none" && (
               <p className="text-xs text-muted-foreground">
-                Required columns: <b>Client Name</b>, <b>Operator</b> (username, name or email). All other columns are shown as task details.
+                When this task starts, the next occurrence is scheduled automatically with the same duration.
               </p>
-            </div>
-          )}
-          {errors.length > 0 && (
-            <div className="max-h-40 overflow-auto rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-              <p className="font-medium">{errors[0]}</p>
-              {errors.length > 1 && (
-                <ul className="mt-1 list-disc pl-5 text-xs">
-                  {errors.slice(1).map((e) => <li key={e}>{e}</li>)}
-                </ul>
-              )}
-            </div>
-          )}
+            )}
+          </div>
+          {error && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="event-form" disabled={saving}>{saving ? "Saving…" : "Save event"}</Button>
+          <Button type="submit" form="event-form" disabled={saving}>{saving ? "Saving…" : "Save task"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -48,10 +48,17 @@ export default function EventDetailDialog({ eventId, onClose, onChanged }: Props
             {event?.name ?? "Loading…"} {event && <StatusBadge status={event.status} />}
           </DialogTitle>
           <DialogDescription>
+            {event?.request_name && `${event.request_name} · `}
             {event && `${fmtDate(event.start_at)} → ${fmtDate(event.end_at)}`}
             {event?.description && ` · ${event.description}`}
           </DialogDescription>
         </DialogHeader>
+
+        {event?.status === "scheduled" && (
+          <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
+            Preview from the current client list. The final list is built when the task starts.
+          </p>
+        )}
 
         {event && (
           <>
@@ -72,7 +79,7 @@ export default function EventDetailDialog({ eventId, onClose, onChanged }: Props
                   </Button>
                 )}
                 {event.status === "active" && (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => run("close", "Event closed and reminders sent")}>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => run("close", "Task closed and reminders sent")}>
                     <BellRing /> End now & send reminders
                   </Button>
                 )}
@@ -105,7 +112,7 @@ export default function EventDetailDialog({ eventId, onClose, onChanged }: Props
                   ))}
                   {event.tasks.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">No clients uploaded.</TableCell>
+                      <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">No clients have this request.</TableCell>
                     </TableRow>
                   )}
                 </TableBody>

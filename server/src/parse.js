@@ -43,3 +43,4 @@ export function findColumn(headers, candidates) {
 
 export const CLIENT_COLS = ['client name', 'client', 'customer', 'customer name'];
 export const OPERATOR_COLS = ['operator', 'operator username', 'operator email', 'operator name', 'username', 'assigned operator', 'assigned to'];
+export const REQUEST_COLS = ['requests', 'request', 'request types', 'services', 'service', 'tasks', 'requirements'];

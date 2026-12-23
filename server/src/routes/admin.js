@@ -2,8 +2,10 @@ import { Router } from 'express';
 import multer from 'multer';
 import { db, tx } from '../db.js';
 import { hashPassword, requireAdmin } from '../auth.js';
-import { readSheet, findColumn, CLIENT_COLS, OPERATOR_COLS } from '../parse.js';
-import { dispatchEvent, closeEvent } from '../scheduler.js';
+import { readSheet, findColumn } from '../parse.js';
+import { dispatchEvent, closeEvent, matchingClients, clientDetails, REPEATS } from '../scheduler.js';
+import clients from './clients.js';
+import { isReplica, runSync, syncStatus } from '../sync.js';
 
 const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -12,6 +14,7 @@ const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 const USERNAME_RE = /^[a-zA-Z0-9._-]{3,40}$/;
 
 r.use(requireAdmin);
+r.use(clients);
 
 // ---- Operators ----
 function validateOperator(body, { requirePassword }) {
@@ -28,7 +31,8 @@ function validateOperator(body, { requirePassword }) {
 
 r.get('/operators', (_req, res) => {
   res.json(db.prepare(`SELECT o.id, o.name, o.username, o.email, o.active,
-    (SELECT COUNT(*) FROM event_tasks t WHERE t.operator_id = o.id AND t.status = 'open') AS open_tasks
+    (SELECT COUNT(*) FROM event_tasks t WHERE t.operator_id = o.id AND t.status = 'open') AS open_tasks,
+    (SELECT COUNT(*) FROM clients c WHERE c.operator_id = o.id) AS clients
     FROM operators o ORDER BY o.name`).all());
 });
 
@@ -60,6 +64,9 @@ r.put('/operators/:id', (req, res) => {
 r.delete('/operators/:id', (req, res) => {
   const used = db.prepare('SELECT COUNT(*) n FROM event_tasks WHERE operator_id = ?').get(req.params.id).n;
   if (used) return bad(res, 'Operator has assigned tasks. Deactivate them instead.');
+  const owns = db.prepare(`SELECT (SELECT COUNT(*) FROM clients WHERE operator_id = ?)
+    + (SELECT COUNT(*) FROM client_requests WHERE operator_id = ?) AS n`).get(req.params.id, req.params.id).n;
+  if (owns) return bad(res, 'Operator still has clients. Reassign them first.');
   db.prepare('DELETE FROM operators WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
@@ -99,33 +106,52 @@ r.post('/operators/import', upload.single('file'), async (req, res) => {
   res.json({ imported, errors: errors.slice(0, 50) });
 });
 
-// ---- Events ----
+// ---- Tasks (stored as "events": one row per occurrence) ----
 const EVENT_LIST_SQL = `
-  SELECT e.*, COUNT(t.id) AS total,
+  SELECT e.*, rq.name AS request_name, COUNT(t.id) AS total,
     COALESCE(SUM(t.status = 'open'), 0) AS open,
     COALESCE(SUM(t.status = 'completed'), 0) AS completed,
     COALESCE(SUM(t.status = 'incomplete'), 0) AS incomplete,
     COUNT(DISTINCT t.operator_id) AS operators
-  FROM events e LEFT JOIN event_tasks t ON t.event_id = e.id`;
+  FROM events e LEFT JOIN event_tasks t ON t.event_id = e.id LEFT JOIN requests rq ON rq.id = e.request_id`;
+
+/** Before start, the task list is a live preview of the clients needing this request. */
+function withPreview(e) {
+  if (e.status !== 'scheduled' || !e.request_id) return e;
+  const p = db.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT COALESCE(cr.operator_id, c.operator_id)) AS operators
+    FROM client_requests cr JOIN clients c ON c.id = cr.client_id WHERE cr.request_id = ? AND c.active = 1`).get(e.request_id);
+  return { ...e, ...p };
+}
 
 function validateEvent(body) {
   const name = String(body?.name ?? '').trim();
   const description = String(body?.description ?? '').trim();
   const start = new Date(body?.start_at);
   const end = new Date(body?.end_at);
+  const requestId = Number(body?.request_id);
+  const repeat = REPEATS.includes(body?.repeat) ? body.repeat : 'none';
+  if (!db.prepare('SELECT 1 FROM requests WHERE id = ?').get(requestId)) return { error: 'Please choose a request' };
   if (!name) return { error: 'Name is required' };
   if (isNaN(start) || isNaN(end)) return { error: 'Valid start and end date/time are required' };
   if (end <= start) return { error: 'End must be after start' };
-  return { name, description, start_at: start.toISOString(), end_at: end.toISOString() };
+  return { name, description, start_at: start.toISOString(), end_at: end.toISOString(), request_id: requestId, repeat };
 }
 
 r.get('/events', (_req, res) => {
-  res.json(db.prepare(`${EVENT_LIST_SQL} GROUP BY e.id ORDER BY e.start_at DESC`).all());
+  res.json(db.prepare(`${EVENT_LIST_SQL} GROUP BY e.id ORDER BY (e.status = 'closed'), e.start_at DESC`).all().map(withPreview));
 });
 
 r.get('/events/:id', (req, res) => {
   const event = db.prepare(`${EVENT_LIST_SQL} WHERE e.id = ? GROUP BY e.id`).get(req.params.id);
   if (!event) return res.status(404).json({ error: 'Not found' });
+  if (event.status === 'scheduled' && event.request_id) {
+    const names = new Map(db.prepare('SELECT id, name, username FROM operators').all().map((o) => [o.id, o]));
+    const tasks = matchingClients(event.request_id).map((c) => ({
+      id: -c.client_id, client_name: c.name, details: clientDetails(c), status: 'pending', completed_at: null,
+      operator_name: names.get(c.operator_id)?.name, operator_username: names.get(c.operator_id)?.username,
+    }));
+    return res.json({ ...withPreview(event), tasks });
+  }
   const tasks = db.prepare(`SELECT t.*, o.name AS operator_name, o.username AS operator_username
     FROM event_tasks t JOIN operators o ON o.id = t.operator_id
     WHERE t.event_id = ? ORDER BY o.name, t.client_name`).all(req.params.id);
@@ -135,20 +161,23 @@ r.get('/events/:id', (req, res) => {
 r.post('/events', (req, res) => {
   const v = validateEvent(req.body);
   if (v.error) return bad(res, v.error);
-  const result = db.prepare('INSERT INTO events (name, description, start_at, end_at) VALUES (?, ?, ?, ?)')
-    .run(v.name, v.description, v.start_at, v.end_at);
+  const result = db.prepare('INSERT INTO events (name, description, start_at, end_at, request_id, repeat) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(v.name, v.description, v.start_at, v.end_at, v.request_id, v.repeat);
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
 
 r.put('/events/:id', (req, res) => {
   const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
   if (!event) return res.status(404).json({ error: 'Not found' });
-  if (event.status === 'closed') return bad(res, 'Closed events cannot be edited');
+  if (event.status === 'closed') return bad(res, 'Closed tasks cannot be edited');
   const v = validateEvent(req.body);
   if (v.error) return bad(res, v.error);
-  if (event.status !== 'scheduled' && v.start_at !== event.start_at) return bad(res, 'Start time cannot change after the event has started');
-  db.prepare('UPDATE events SET name = ?, description = ?, start_at = ?, end_at = ? WHERE id = ?')
-    .run(v.name, v.description, v.start_at, v.end_at, req.params.id);
+  if (event.status !== 'scheduled') {
+    if (v.start_at !== event.start_at) return bad(res, 'Start time cannot change after the task has started');
+    if (v.request_id !== event.request_id) return bad(res, 'Request cannot change after the task has started');
+  }
+  db.prepare('UPDATE events SET name = ?, description = ?, start_at = ?, end_at = ?, request_id = ?, repeat = ? WHERE id = ?')
+    .run(v.name, v.description, v.start_at, v.end_at, v.request_id, v.repeat, req.params.id);
   res.json({ ok: true });
 });
 
@@ -157,50 +186,8 @@ r.delete('/events/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-r.post('/events/:id/upload', upload.single('file'), async (req, res) => {
-  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
-  if (!event) return res.status(404).json({ error: 'Not found' });
-  if (event.status !== 'scheduled') return bad(res, 'Clients can only be replaced before the event starts');
-  if (!req.file) return bad(res, 'File is required');
-
-  let rows;
-  try {
-    rows = await readSheet(req.file.buffer, req.file.originalname);
-  } catch (e) {
-    return bad(res, `Could not read file: ${e.message}`);
-  }
-  if (!rows.length) return bad(res, 'The file has no data rows');
-  const headers = Object.keys(rows[0]);
-  const clientCol = findColumn(headers, CLIENT_COLS);
-  const opCol = findColumn(headers, OPERATOR_COLS);
-  if (!clientCol || !opCol) return bad(res, 'File must contain "Client Name" and "Operator" columns');
-
-  const lookup = new Map();
-  for (const o of db.prepare('SELECT id, name, username, email FROM operators WHERE active = 1').all()) {
-    for (const key of [o.username, o.name, o.email]) if (key) lookup.set(key.toLowerCase(), o.id);
-  }
-
-  const errors = [];
-  const items = rows.map((row, i) => {
-    const client = String(row[clientCol] ?? '').trim();
-    const opRaw = String(row[opCol] ?? '').trim();
-    const operatorId = lookup.get(opRaw.toLowerCase());
-    if (!client) errors.push(`Row ${i + 2}: client name is empty`);
-    else if (!operatorId) errors.push(`Row ${i + 2}: unknown operator "${opRaw}"`);
-    const details = Object.fromEntries(Object.entries(row).filter(([k]) => k !== clientCol && k !== opCol));
-    return { client, operatorId, details };
-  });
-  if (errors.length) return bad(res, `${errors.length} row(s) have problems`, { details: errors.slice(0, 50) });
-
-  tx(() => {
-    db.prepare('DELETE FROM event_tasks WHERE event_id = ?').run(event.id);
-    const ins = db.prepare('INSERT INTO event_tasks (event_id, operator_id, client_name, details) VALUES (?, ?, ?, ?)');
-    for (const it of items) ins.run(event.id, it.operatorId, it.client, JSON.stringify(it.details));
-  });
-  res.json({ imported: items.length, operators: new Set(items.map((i) => i.operatorId)).size });
-});
-
 const action = (fn) => (req, res) => {
+  if (isReplica) return bad(res, 'Starting/ending tasks only happens on the main server. Sync to apply it there.');
   try {
     fn(Number(req.params.id));
     res.json({ ok: true });
@@ -210,6 +197,45 @@ const action = (fn) => (req, res) => {
 };
 r.post('/events/:id/dispatch', action(dispatchEvent));
 r.post('/events/:id/close', action(closeEvent));
+
+// ---- Analytics ----
+const AGG = `COUNT(t.id) AS assigned,
+  COALESCE(SUM(t.status = 'completed'), 0) AS completed,
+  COALESCE(SUM(t.status = 'completed' AND t.completed_at <= e.end_at), 0) AS on_time,
+  COALESCE(SUM(t.status = 'completed' AND t.completed_at > e.end_at), 0) AS late,
+  COALESCE(SUM(t.status = 'open'), 0) AS open,
+  COALESCE(SUM(t.status = 'incomplete'), 0) AS incomplete,
+  AVG(CASE WHEN t.status = 'completed' THEN (julianday(t.completed_at) - julianday(e.dispatched_at)) * 24 END) AS avg_hours`;
+const STARTED = `e.status != 'scheduled' AND e.dispatched_at >= ?`;
+
+r.get('/analytics', (req, res) => {
+  const days = Number(req.query.days) || 0;
+  const since = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
+  const totals = db.prepare(`SELECT ${AGG} FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE ${STARTED}`).get(since);
+  const operators = db.prepare(`SELECT o.id, o.name, o.username, o.active,
+      (SELECT COUNT(DISTINCT c.id) FROM clients c LEFT JOIN client_requests cr ON cr.client_id = c.id
+        WHERE c.active = 1 AND (c.operator_id = o.id OR cr.operator_id = o.id)) AS clients, ${AGG}
+    FROM operators o LEFT JOIN (event_tasks t JOIN events e ON e.id = t.event_id AND ${STARTED}) ON t.operator_id = o.id
+    GROUP BY o.id ORDER BY o.name`).all(since);
+  const requests = db.prepare(`SELECT COALESCE(rq.name, '(no request)') AS name, ${AGG}
+    FROM event_tasks t JOIN events e ON e.id = t.event_id LEFT JOIN requests rq ON rq.id = e.request_id
+    WHERE ${STARTED} GROUP BY e.request_id ORDER BY assigned DESC`).all(since);
+  // Weekly buckets (Monday) by due date, most recent 12 weeks.
+  const weeks = db.prepare(`SELECT date(e.end_at, '-6 days', 'weekday 1') AS week, ${AGG}
+    FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE ${STARTED}
+    GROUP BY week ORDER BY week DESC LIMIT 12`).all(since).reverse();
+  res.json({ totals, operators, requests, weeks });
+});
+
+// ---- Database sync (laptop copy <-> main server) ----
+r.get('/sync', (_req, res) => res.json(syncStatus()));
+r.post('/sync', async (_req, res) => {
+  try {
+    res.json(await runSync());
+  } catch (e) {
+    bad(res, e.message);
+  }
+});
 
 // ---- Admin notifications (incomplete-task reports) ----
 r.get('/notifications', (_req, res) => {

@@ -29,8 +29,60 @@ export const api = {
   del: <T>(url: string) => request<T>("DELETE", url),
 }
 
-export type Operator = { id: number; name: string; username: string; email: string | null; active: number; open_tasks: number }
+export type Operator = { id: number; name: string; username: string; email: string | null; active: number; open_tasks: number; clients: number }
 export type OperatorUser = { id: number; name: string; username: string; email: string | null }
+
+export type RequestType = { id: number; name: string; clients: number; schedules: number }
+
+export type ClientRequest = {
+  request_id: number
+  name: string
+  override_operator_id: number | null
+  operator_id: number
+  operator_name: string
+}
+
+export type Client = {
+  id: number
+  name: string
+  operator_id: number
+  operator_name: string
+  notes: string
+  details: Record<string, string>
+  active: number
+  open_tasks: number
+  requests: ClientRequest[]
+}
+
+export type ClientDetail = Client & {
+  history: { id: number; status: TaskStatus; completed_at: string | null; task_name: string; end_at: string; operator_name: string }[]
+}
+
+export type Repeat = "none" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly"
+export const REPEAT_LABELS: Record<Repeat, string> = {
+  none: "Does not repeat",
+  daily: "Daily",
+  weekly: "Weekly",
+  monthly: "Monthly",
+  quarterly: "Quarterly",
+  yearly: "Yearly",
+}
+
+export type Stats = {
+  assigned: number
+  completed: number
+  on_time: number
+  late: number
+  open: number
+  incomplete: number
+  avg_hours: number | null
+}
+export type Analytics = {
+  totals: Stats
+  operators: (Stats & { id: number; name: string; username: string; active: number; clients: number })[]
+  requests: (Stats & { name: string })[]
+  weeks: (Stats & { week: string })[]
+}
 
 export type EventStatus = "scheduled" | "active" | "closed"
 export type TaskStatus = "pending" | "open" | "completed" | "incomplete"
@@ -42,6 +94,9 @@ export type EventSummary = {
   start_at: string
   end_at: string
   status: EventStatus
+  request_id: number | null
+  request_name: string | null
+  repeat: Repeat
   dispatched_at: string | null
   closed_at: string | null
   total: number
@@ -72,6 +127,9 @@ export type TaskList = {
   status: EventStatus
   tasks: { id: number; client_name: string; details: Record<string, string>; status: TaskStatus; completed_at: string | null }[]
 }
+
+export type SyncStatus = { mode: "main" | "replica"; enabled: boolean; remote: string | null; last_sync_at: string | null; pending: number }
+export type SyncResult = { sent: number; received: number; updated_remote: number; updated_local: number; skipped: string[] }
 
 export type Notification = {
   id: number

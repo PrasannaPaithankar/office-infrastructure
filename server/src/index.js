@@ -7,9 +7,11 @@ import adminRoutes from './routes/admin.js';
 import operatorRoutes from './routes/operator.js';
 import tools from './tools/index.js';
 import { startScheduler } from './scheduler.js';
+import { isReplica, syncHub } from './sync.js';
 
 const app = express();
 app.set('trust proxy', true);
+app.use('/api/sync', syncHub);
 app.use(express.json());
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
@@ -37,5 +39,7 @@ const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '127.0.0.1';
 app.listen(port, host, () => {
   console.log(`Notif listening on http://${host}:${port}`);
-  startScheduler();
+  // A laptop copy never starts/ends tasks itself; the main server does, and the result syncs back.
+  if (isReplica) console.log(`Laptop copy: scheduler off, syncs with ${process.env.SYNC_REMOTE_URL}`);
+  else startScheduler();
 });

@@ -1,12 +1,16 @@
 # Event Scheduler
 
-Admins create events with a client list (CSV/XLSX). At the event **start**, each assigned operator
-sees a task list (named after the event) with one task per client on the **Operator** tab. At the
-**end**, open tasks are flagged incomplete, operators get a reminder and the admin gets a report.
+Admins keep a list of **clients**, each with an operator and the **requests** they need (e.g. *Tax 1*,
+*Registration 2*). The admin schedules a **task** for a request (optionally repeating). At the task
+**start**, every client with that request lands in its operator's task list on the **Operator** tab.
+At the **end**, open items are flagged incomplete, operators get a reminder and the admin gets a report.
 
-- **Admin** tab — password login; manage events and operators (username/password accounts)
-- **Operator** tab — operator login; task lists, tick off tasks, reminders
+- **Admin** tab — password login; Tasks (scheduling), Clients (requests, per-request operator
+  reassignment, CSV/XLSX import), Operators (performance analytics + account management)
+- **Operator** tab — operator login; task lists, tick off items, reminders
 - **Tools** tab — operator utilities (see [docs/TOOLS_PLAN.md](docs/TOOLS_PLAN.md))
+- **Sync database** — a laptop can run an offline copy and merge it both ways with the main server
+  ([setup](docs/DEPLOYMENT.md#10-laptop-offline-copy--database-sync))
 
 Stack: `web/` React + Vite + Tailwind + shadcn/ui · `server/` Node.js (Express, built-in SQLite, scheduler) ·
 `iis/web.config` reverse proxy. Deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

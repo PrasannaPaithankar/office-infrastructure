@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from "react"
-import { CalendarPlus, Eye, Pencil, Trash2 } from "lucide-react"
+import { CalendarPlus, Eye, Pencil, Repeat2, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { api, fmtDate, type EventSummary } from "@/lib/api"
+import { api, fmtDate, REPEAT_LABELS, type EventSummary } from "@/lib/api"
 import EventDetailDialog from "./EventDetailDialog"
 import EventFormDialog from "./EventFormDialog"
 import { StatusBadge } from "@/components/StatusBadge"
@@ -41,7 +42,7 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
     if (!deleting) return
     try {
       await api.del(`/admin/events/${deleting.id}`)
-      toast.success("Event deleted")
+      toast.success("Task deleted")
       load()
     } catch (e) {
       toast.error((e as Error).message)
@@ -53,25 +54,25 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
     <Card className="gap-0 py-0">
       <div className="flex items-center justify-between border-b p-4">
         <div>
-          <h2 className="font-semibold">Events</h2>
-          <p className="text-sm text-muted-foreground">{events.length} total</p>
+          <h2 className="font-semibold">Tasks</h2>
+          <p className="text-sm text-muted-foreground">Each task sends a task list to the operators of every client with that request.</p>
         </div>
         <Button onClick={() => openForm(null)}>
-          <CalendarPlus /> New event
+          <CalendarPlus /> New task
         </Button>
       </div>
 
       {!loading && events.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-16 text-center">
           <CalendarPlus className="size-8 text-muted-foreground" />
-          <p className="font-medium">No events yet</p>
-          <p className="text-sm text-muted-foreground">Create an event and upload the client list to get started.</p>
+          <p className="font-medium">No tasks yet</p>
+          <p className="text-sm text-muted-foreground">Add clients and their requests first, then schedule a task for a request.</p>
         </div>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="pl-4">Event</TableHead>
+              <TableHead className="pl-4">Task</TableHead>
               <TableHead>Schedule</TableHead>
               <TableHead>Clients</TableHead>
               <TableHead>Progress</TableHead>
@@ -88,7 +89,14 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
                     <button className="truncate text-left font-medium hover:underline" onClick={() => setViewing(e.id)}>
                       {e.name}
                     </button>
-                    {e.description && <p className="truncate text-xs text-muted-foreground">{e.description}</p>}
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {e.request_name && <Badge variant="secondary">{e.request_name}</Badge>}
+                      {e.repeat !== "none" && (
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <Repeat2 className="size-3" /> {REPEAT_LABELS[e.repeat]}
+                        </span>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="text-sm">
                     <div>{fmtDate(e.start_at)}</div>
@@ -131,7 +139,10 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete "{deleting?.name}"?</AlertDialogTitle>
-            <AlertDialogDescription>This permanently removes the event and its tasks, including from operators' task lists.</AlertDialogDescription>
+            <AlertDialogDescription>
+              This permanently removes this occurrence and its items, including from operators' task lists.
+              {deleting?.repeat !== "none" && deleting?.status === "scheduled" && " Deleting the upcoming occurrence also stops the series."}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

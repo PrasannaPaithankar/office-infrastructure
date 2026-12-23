@@ -7,7 +7,7 @@ Browser ──HTTPS──> IIS site (URL Rewrite + ARR reverse proxy)
                       │
                       └──> Node.js app on 127.0.0.1:3000  (Windows service)
                               ├─ REST API (/api/*) + built React UI (web/dist)
-                              ├─ Scheduler (checks every 30s for event start/end)
+                              ├─ Scheduler (checks every 30s for task start/end)
                               └─ SQLite database (server/data/notif.db)
 ```
 
@@ -95,19 +95,27 @@ Grant the service's user **Modify** rights on `C:\notif\server\data`.
 
 1. Admin → **Operators → Add operator**: name, username, password (email optional). Or *Import* a
    CSV/XLSX with `name`, `username`, `password`, `email` columns. Share the credentials with operators.
-2. Admin → **Events → New event**: name, start/end, client file (`Client Name`, `Operator` + any other
-   columns; *Template* downloads a sample). `Operator` may be the username, full name or email.
-3. Open the event → **Start now** to test immediately, then sign in on the **Operator** tab as that
-   operator (admin and operator sessions are separate, so both can be signed in in the same browser).
+2. Admin → **Clients**: add clients with their operator and requests (e.g. *Tax 1*, *Registration 2*),
+   or *Import* a CSV/XLSX with `Client Name`, `Operator`, `Requests` (separated by `;` or `,`), `Notes`
+   and any other columns (*Import template* downloads a sample). `Operator` may be the username, full
+   name or email. Unknown request names are created automatically.
+3. Admin → **Tasks → New task**: pick a request, name, start/end and repeat (none, daily, weekly,
+   monthly, quarterly, yearly). Open it → **Start now** to test immediately, then sign in on the
+   **Operator** tab as that operator (admin and operator sessions are separate, so both can be signed
+   in in the same browser).
 
 ## 7. How it works
 
 | Time | What happens |
 |------|--------------|
-| Before start | Event is *scheduled*; operators don't see it. Client file can be replaced. |
-| Start | Event becomes *active*. Each operator sees a task list (event name) with one task per client and gets a "New task list" notification. |
-| During | Operators tick tasks off on the **Operator** tab. Admin sees live progress. |
-| End | Open tasks become *incomplete*. Each affected operator gets a **reminder** notification; the admin gets an **incomplete-task report** (top of the Admin page). Emails are also sent if SMTP is configured. Operators can still complete tasks late. |
+| Before start | Task is *scheduled*; operators don't see it. Its detail view previews the clients that currently need the request. |
+| Start | The task list is built from every active client with that request, each going to the client's operator (or the per-request operator set in the client view). Operators get a "New task list" notification. If the task repeats, the next occurrence is scheduled (same duration; monthly dates keep the original day, clamped to short months). |
+| During | Operators tick items off on the **Operator** tab. Changing a client's operator moves its open items and notifies the new operator. |
+| End | Open items become *incomplete*. Each affected operator gets a **reminder** notification; the admin gets an **incomplete-task report** (top of the Admin page). Emails are also sent if SMTP is configured. Operators can still complete items late. |
+
+To stop a repeating task, edit the upcoming occurrence and set **Repeat** to *Does not repeat*, or
+delete it. **Operators → Performance** shows completion and on-time rates, turnaround, a weekly trend
+and a per-request breakdown.
 
 State lives in SQLite, so restarts are safe: missed start/end times are processed on the next tick.
 
@@ -126,3 +134,39 @@ nssm start Notif
 - **502.3 from IIS** → Node service not running: `nssm status Notif`, check `C:\notif\logs\err.log`.
 - **Login doesn't stick over HTTP** → set `COOKIE_SECURE=false`, or enable HTTPS.
 - **Operator forgot password** → Admin → Operators → Edit → set a new password.
+- **Sync fails with a certificate error** → the laptop's Node doesn't trust the intranet CA; set
+  `NODE_EXTRA_CA_CERTS=C:\path\to\corp-root-ca.pem` in the laptop's environment.
+
+## 10. Laptop offline copy & database sync
+
+A laptop can run its own copy of the app while it's off the network. Once it's back on the
+intranet, the admin clicks **Sync database** in the Admin panel and the changes are merged both ways.
+
+**Main server:** add `SYNC_TOKEN=<long random string>` to `server\.env` and restart the service.
+
+**Laptop:**
+1. Install Node.js and copy the built app (`server\` + `web\dist\`). Do **not** copy the main
+   server's `notif.db`; start with an empty `data` folder.
+2. In `server\.env` set the same `SYNC_TOKEN`, plus `SYNC_REMOTE_URL=https://<main-server-url>`,
+   its own `ADMIN_PASSWORD` / `SESSION_SECRET`, and `HOST=127.0.0.1`.
+3. Run `cd server; npm start`, open `http://127.0.0.1:3000`, sign in as admin, and click
+   **Sync database** once (while on the network) to pull everything down.
+
+The admin header on the laptop shows a **Laptop copy** badge, the number of unsynced changes,
+and the time of the last sync.
+
+**Merge rules**
+- Every insert, edit, and delete (clients, requests, operators, tasks, task items, notifications)
+  is tracked. A sync sends only what changed since the last sync, in both directions.
+- Records that exist on both sides with the same name are merged into one: operators by username,
+  requests and clients by name.
+- If both sides edit the same record, each **field** keeps the most recent change. For example, the
+  laptop edits a client's notes while the server changes its operator: both changes are kept.
+- A delete wins over an edit made on the other side.
+- Task **start/end** (dispatching to operators, reminders, repeats) runs **only on the main
+  server**. On the laptop you can create and edit tasks, and the main server starts them after
+  the sync. Operators keep using the main server.
+- "Last change wins" relies on the clocks, so keep the laptop's clock synced with the domain
+  (it normally is).
+- Anything that can't be applied (e.g. a client that still references a deleted operator) is
+  skipped and listed in the toast message after the sync.

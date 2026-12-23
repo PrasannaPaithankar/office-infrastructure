@@ -102,6 +102,7 @@ export default function OperatorsPanel() {
               <TableHead className="pl-4">Name</TableHead>
               <TableHead>Username</TableHead>
               <TableHead>Email</TableHead>
+              <TableHead>Clients</TableHead>
               <TableHead>Open tasks</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="pr-4 text-right">Actions</TableHead>
@@ -113,6 +114,7 @@ export default function OperatorsPanel() {
                 <TableCell className="pl-4 font-medium">{op.name}</TableCell>
                 <TableCell className="font-mono text-xs">{op.username}</TableCell>
                 <TableCell className="text-muted-foreground">{op.email || "—"}</TableCell>
+                <TableCell>{op.clients}</TableCell>
                 <TableCell>{op.open_tasks}</TableCell>
                 <TableCell>
                   <Badge variant={op.active ? "secondary" : "outline"}>{op.active ? "Active" : "Inactive"}</Badge>

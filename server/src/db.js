@@ -46,6 +46,30 @@ CREATE TABLE IF NOT EXISTS event_tasks (
 CREATE INDEX IF NOT EXISTS ix_event_tasks_event ON event_tasks(event_id);
 CREATE INDEX IF NOT EXISTS ix_event_tasks_operator ON event_tasks(operator_id);
 
+-- Request types a client can need, e.g. "Tax 1", "Registration 2"
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  operator_id INTEGER NOT NULL REFERENCES operators(id),
+  notes TEXT NOT NULL DEFAULT '',
+  details TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- operator_id NULL = use the client's operator
+CREATE TABLE IF NOT EXISTS client_requests (
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+  operator_id INTEGER REFERENCES operators(id),
+  PRIMARY KEY (client_id, request_id)
+);
+
 -- operator_id NULL = notification for the admin
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,6 +83,19 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS ix_notifications_operator ON notifications(operator_id, read_at);
 `);
+
+function ensureColumn(table, column, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+  }
+}
+ensureColumn('events', 'request_id', 'INTEGER REFERENCES requests(id)');
+// none | daily | weekly | monthly | quarterly | yearly
+ensureColumn('events', 'repeat', "TEXT NOT NULL DEFAULT 'none'");
+// id of the first occurrence of a repeating series (NULL on the first one)
+ensureColumn('events', 'series_id', 'INTEGER');
+ensureColumn('event_tasks', 'client_id', 'INTEGER REFERENCES clients(id) ON DELETE SET NULL');
+db.exec('CREATE INDEX IF NOT EXISTS ix_event_tasks_client ON event_tasks(client_id)');
 
 export function tx(fn) {
   db.exec('BEGIN');
