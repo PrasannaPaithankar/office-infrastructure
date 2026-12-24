@@ -2,10 +2,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import { db, tx } from '../db.js';
 import { hashPassword, requireAdmin } from '../auth.js';
-import { readSheet, findColumn } from '../parse.js';
+import { readSheet, findColumn, parsePhone, PHONE_COLS } from '../parse.js';
 import { dispatchEvent, closeEvent, matchingClients, clientDetails, REPEATS } from '../scheduler.js';
 import clients from './clients.js';
 import { isReplica, runSync, syncStatus } from '../sync.js';
+import { gstSummary } from '../tools/gst-report.js';
 
 const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -22,15 +23,17 @@ function validateOperator(body, { requirePassword }) {
   const username = String(body?.username ?? '').trim().toLowerCase();
   const email = String(body?.email ?? '').trim().toLowerCase() || null;
   const password = String(body?.password ?? '');
+  const phone = parsePhone(body?.phone);
   if (!name) return { error: 'Name is required' };
   if (!USERNAME_RE.test(username)) return { error: 'Username must be 3-40 letters, numbers, dot, dash or underscore' };
   if (email && !isEmail(email)) return { error: 'Email is not valid' };
+  if (phone.error) return { error: `Phone: ${phone.error}` };
   if ((requirePassword || password) && password.length < 6) return { error: 'Password must be at least 6 characters' };
-  return { name, username, email, password };
+  return { name, username, email, phone: phone.value || null, password };
 }
 
 r.get('/operators', (_req, res) => {
-  res.json(db.prepare(`SELECT o.id, o.name, o.username, o.email, o.active,
+  res.json(db.prepare(`SELECT o.id, o.name, o.username, o.email, o.phone, o.active,
     (SELECT COUNT(*) FROM event_tasks t WHERE t.operator_id = o.id AND t.status = 'open') AS open_tasks,
     (SELECT COUNT(*) FROM clients c WHERE c.operator_id = o.id) AS clients
     FROM operators o ORDER BY o.name`).all());
@@ -40,8 +43,8 @@ r.post('/operators', (req, res) => {
   const v = validateOperator(req.body, { requirePassword: true });
   if (v.error) return bad(res, v.error);
   try {
-    db.prepare('INSERT INTO operators (name, username, email, password_hash) VALUES (?, ?, ?, ?)')
-      .run(v.name, v.username, v.email, hashPassword(v.password));
+    db.prepare('INSERT INTO operators (name, username, email, phone, password_hash) VALUES (?, ?, ?, ?, ?)')
+      .run(v.name, v.username, v.email, v.phone, hashPassword(v.password));
     res.status(201).json({ ok: true });
   } catch {
     bad(res, 'This username is already taken');
@@ -52,8 +55,8 @@ r.put('/operators/:id', (req, res) => {
   const v = validateOperator(req.body, { requirePassword: false });
   if (v.error) return bad(res, v.error);
   try {
-    db.prepare('UPDATE operators SET name = ?, username = ?, email = ?, active = ? WHERE id = ?')
-      .run(v.name, v.username, v.email, req.body?.active === false ? 0 : 1, req.params.id);
+    db.prepare('UPDATE operators SET name = ?, username = ?, email = ?, phone = ?, active = ? WHERE id = ?')
+      .run(v.name, v.username, v.email, v.phone, req.body?.active === false ? 0 : 1, req.params.id);
     if (v.password) db.prepare('UPDATE operators SET password_hash = ? WHERE id = ?').run(hashPassword(v.password), req.params.id);
     res.json({ ok: true });
   } catch {
@@ -79,6 +82,7 @@ r.post('/operators/import', upload.single('file'), async (req, res) => {
     name: findColumn(headers, ['name', 'operator name', 'full name']),
     username: findColumn(headers, ['username', 'user name', 'login']),
     email: findColumn(headers, ['email', 'mail']),
+    phone: findColumn(headers, PHONE_COLS),
     password: findColumn(headers, ['password']),
   };
   if (!col.name || !col.username) return bad(res, 'File must have "name" and "username" columns (plus "password" for new operators)');
@@ -87,18 +91,18 @@ r.post('/operators/import', upload.single('file'), async (req, res) => {
   tx(() => {
     rows.forEach((row, i) => {
       const v = validateOperator(
-        { name: row[col.name], username: row[col.username], email: col.email && row[col.email], password: col.password && row[col.password] },
+        { name: row[col.name], username: row[col.username], email: col.email && row[col.email], phone: col.phone && row[col.phone], password: col.password && row[col.password] },
         { requirePassword: false },
       );
       const existing = !v.error && db.prepare('SELECT id FROM operators WHERE username = ?').get(v.username);
       if (!v.error && !existing && !v.password) v.error = 'Password is required for new operators';
       if (v.error) return errors.push(`Row ${i + 2}: ${v.error}`);
       if (existing) {
-        db.prepare('UPDATE operators SET name = ?, email = COALESCE(?, email) WHERE id = ?').run(v.name, v.email, existing.id);
+        db.prepare('UPDATE operators SET name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone) WHERE id = ?').run(v.name, v.email, v.phone, existing.id);
         if (v.password) db.prepare('UPDATE operators SET password_hash = ? WHERE id = ?').run(hashPassword(v.password), existing.id);
       } else {
-        db.prepare('INSERT INTO operators (name, username, email, password_hash) VALUES (?, ?, ?, ?)')
-          .run(v.name, v.username, v.email, hashPassword(v.password));
+        db.prepare('INSERT INTO operators (name, username, email, phone, password_hash) VALUES (?, ?, ?, ?, ?)')
+          .run(v.name, v.username, v.email, v.phone, hashPassword(v.password));
       }
       imported++;
     });
@@ -224,7 +228,7 @@ r.get('/analytics', (req, res) => {
   const weeks = db.prepare(`SELECT date(e.end_at, '-6 days', 'weekday 1') AS week, ${AGG}
     FROM event_tasks t JOIN events e ON e.id = t.event_id WHERE ${STARTED}
     GROUP BY week ORDER BY week DESC LIMIT 12`).all(since).reverse();
-  res.json({ totals, operators, requests, weeks });
+  res.json({ totals, operators, requests, weeks, gst: gstSummary(req.query.gst_period) });
 });
 
 // ---- Database sync (laptop copy <-> main server) ----

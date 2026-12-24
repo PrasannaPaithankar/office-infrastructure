@@ -52,7 +52,7 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <Card className="gap-0 py-0">
-      <div className="flex items-center justify-between border-b p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
         <div>
           <h2 className="font-semibold">Tasks</h2>
           <p className="text-sm text-muted-foreground">Each task sends a task list to the operators of every client with that request.</p>
@@ -73,9 +73,9 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
           <TableHeader>
             <TableRow>
               <TableHead className="pl-4">Task</TableHead>
-              <TableHead>Schedule</TableHead>
-              <TableHead>Clients</TableHead>
-              <TableHead>Progress</TableHead>
+              <TableHead className="hidden sm:table-cell">Schedule</TableHead>
+              <TableHead className="hidden md:table-cell">Clients</TableHead>
+              <TableHead className="hidden sm:table-cell">Progress</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="pr-4 text-right">Actions</TableHead>
             </TableRow>
@@ -85,7 +85,7 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
               const pct = e.total ? Math.round((e.completed / e.total) * 100) : 0
               return (
                 <TableRow key={e.id}>
-                  <TableCell className="max-w-64 pl-4">
+                  <TableCell className="min-w-32 max-w-64 pl-4 whitespace-normal">
                     <button className="truncate text-left font-medium hover:underline" onClick={() => setViewing(e.id)}>
                       {e.name}
                     </button>
@@ -97,16 +97,19 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
                         </span>
                       )}
                     </div>
+                    <p className="mt-1 text-xs text-muted-foreground sm:hidden">
+                      {fmtDate(e.start_at)} → {fmtDate(e.end_at)} · {e.completed}/{e.total} done
+                    </p>
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell className="hidden text-sm sm:table-cell">
                     <div>{fmtDate(e.start_at)}</div>
                     <div className="text-xs text-muted-foreground">→ {fmtDate(e.end_at)}</div>
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell className="hidden text-sm md:table-cell">
                     {e.total}
                     <span className="text-xs text-muted-foreground"> · {e.operators} operator{e.operators === 1 ? "" : "s"}</span>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden sm:table-cell">
                     <div className="flex items-center gap-2">
                       <div className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
                         <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
@@ -119,7 +122,7 @@ export default function EventsPanel({ onChanged }: { onChanged?: () => void }) {
                     {e.incomplete > 0 && <span className="ml-1.5 text-xs text-amber-700">{e.incomplete} incomplete</span>}
                   </TableCell>
                   <TableCell className="pr-4 text-right">
-                    <Button variant="ghost" size="icon" title="View" onClick={() => setViewing(e.id)}><Eye /></Button>
+                    <Button variant="ghost" size="icon" title="View" className="hidden sm:inline-flex" onClick={() => setViewing(e.id)}><Eye /></Button>
                     <Button variant="ghost" size="icon" title="Edit" disabled={e.status === "closed"} onClick={() => openForm(e)}><Pencil /></Button>
                     <Button variant="ghost" size="icon" title="Delete" className="text-destructive hover:text-destructive" onClick={() => setDeleting(e)}>
                       <Trash2 />

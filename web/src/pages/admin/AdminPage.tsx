@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Lock, LogOut, RefreshCw } from "lucide-react"
+import { Lock, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import LoginCard from "@/components/LoginCard"
 import NotificationList from "@/components/NotificationList"
@@ -7,13 +7,14 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api, fmtDate, type Notification, type SyncResult, type SyncStatus } from "@/lib/api"
+import { useSession } from "@/lib/session"
 import ClientsPanel from "./ClientsPanel"
 import EventsPanel from "./EventsPanel"
 import OperatorAnalytics from "./OperatorAnalytics"
 import OperatorsPanel from "./OperatorsPanel"
 
 export default function AdminPage() {
-  const [authed, setAuthed] = useState<boolean | null>(null)
+  const { admin: authed, adminLogin } = useSession()
   const [notes, setNotes] = useState<Notification[]>([])
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -21,10 +22,6 @@ export default function AdminPage() {
 
   const loadSync = useCallback(() => {
     api.get<SyncStatus>("/admin/sync").then(setSync).catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    api.get<{ authenticated: boolean }>("/auth/me").then((r) => setAuthed(r.authenticated)).catch(() => setAuthed(false))
   }, [])
 
   const loadNotes = useCallback(() => {
@@ -46,17 +43,9 @@ export default function AdminPage() {
         title="Admin sign in"
         description="Enter the admin password to continue."
         fields={[{ name: "password", label: "Password", type: "password", autoComplete: "current-password" }]}
-        onSubmit={async (v) => {
-          await api.post("/auth/login", v)
-          setAuthed(true)
-        }}
+        onSubmit={adminLogin}
       />
     )
-  }
-
-  const logout = async () => {
-    await api.post("/auth/logout")
-    setAuthed(false)
   }
 
   const runSync = async () => {
@@ -82,41 +71,33 @@ export default function AdminPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">Admin</h1>
-            {sync?.mode === "replica" && <Badge variant="secondary">Laptop copy</Badge>}
-          </div>
-          <p className="text-sm text-muted-foreground">Schedule recurring tasks, manage clients and track operator performance.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {sync?.enabled && (
-            <div className="flex items-center gap-3">
-              <span className="hidden text-right text-xs text-muted-foreground sm:block">
-                {sync.pending ? `${sync.pending} unsynced change(s)` : "Up to date"}
-                <br />
-                {sync.last_sync_at ? `Last sync ${fmtDate(sync.last_sync_at)}` : "Never synced"}
-              </span>
-              <Button variant="outline" onClick={runSync} disabled={syncing}>
-                <RefreshCw className={syncing ? "animate-spin" : undefined} /> {syncing ? "Syncing…" : "Sync database"}
-              </Button>
-            </div>
-          )}
-          <Button variant="outline" onClick={logout}>
-            <LogOut /> Sign out
-          </Button>
-        </div>
-      </div>
-
       <NotificationList items={notes} onDismiss={dismiss} />
 
       <Tabs key={version} defaultValue="tasks">
-        <TabsList>
-          <TabsTrigger value="tasks">Tasks</TabsTrigger>
-          <TabsTrigger value="clients">Clients</TabsTrigger>
-          <TabsTrigger value="operators">Operators</TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="tasks">Tasks</TabsTrigger>
+            <TabsTrigger value="clients">Clients</TabsTrigger>
+            <TabsTrigger value="operators">Operators</TabsTrigger>
+          </TabsList>
+          {(sync?.enabled || sync?.mode === "replica") && (
+            <div className="flex items-center gap-3">
+              {sync.mode === "replica" && <Badge variant="secondary">Laptop copy</Badge>}
+              {sync.enabled && (
+                <>
+                  <span className="hidden text-right text-xs text-muted-foreground sm:block">
+                    {sync.pending ? `${sync.pending} unsynced change(s)` : "Up to date"}
+                    <br />
+                    {sync.last_sync_at ? `Last sync ${fmtDate(sync.last_sync_at)}` : "Never synced"}
+                  </span>
+                  <Button variant="outline" onClick={runSync} disabled={syncing}>
+                    <RefreshCw className={syncing ? "animate-spin" : undefined} /> {syncing ? "Syncing…" : "Sync database"}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
         <TabsContent value="tasks" className="mt-4">
           <EventsPanel onChanged={loadNotes} />
         </TabsContent>

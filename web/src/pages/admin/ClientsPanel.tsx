@@ -12,7 +12,7 @@ import { api, ApiError, type Client, type Operator, type RequestType } from "@/l
 import ClientDetailDialog from "./ClientDetailDialog"
 import ClientFormDialog from "./ClientFormDialog"
 
-const TEMPLATE = "Client Name,Operator,Requests,Notes,Phone\nAcme Corp,jdoe,Tax 1; Registration 2,Prefers email,+1 555 0100\n"
+const TEMPLATE = "Client Name,GSTIN,Email,Phone,Operator,Requests,Notes\nAcme Corp,27AAACR5055K1Z7,accounts@acme.com,+91 98765 43210,jdoe,Tax 1; Registration 2,Prefers email\n"
 const ALL = "all"
 
 function downloadTemplate() {
@@ -45,7 +45,7 @@ export default function ClientsPanel() {
     const q = query.trim().toLowerCase()
     return clients.filter(
       (c) =>
-        (!q || c.name.toLowerCase().includes(q) || c.operator_name.toLowerCase().includes(q)) &&
+        (!q || [c.name, c.gstin, c.email, c.phone, c.operator_name].some((v) => v?.toLowerCase().includes(q))) &&
         (requestFilter === ALL || c.requests.some((r) => String(r.request_id) === requestFilter)),
     )
   }, [clients, query, requestFilter])
@@ -90,7 +90,7 @@ export default function ClientsPanel() {
             <Tags /> Requests
           </Button>
           <input ref={fileRef} type="file" accept=".csv,.xlsx" className="hidden" onChange={(e) => importFile(e.target.files?.[0])} />
-          <Button variant="outline" title="CSV/XLSX: Client Name, Operator, Requests, Notes" onClick={() => fileRef.current?.click()}>
+          <Button variant="outline" title="CSV/XLSX: Client Name, GSTIN, Email, Phone, Operator, Requests, Notes" onClick={() => fileRef.current?.click()}>
             <Upload /> Import
           </Button>
           <Button onClick={() => openForm(null)}>
@@ -100,12 +100,12 @@ export default function ClientsPanel() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-        <div className="relative min-w-56 flex-1">
+        <div className="relative min-w-48 flex-1">
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-8" placeholder="Search client or operator" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input className="pl-8" placeholder="Search client, GSTIN, email, phone or operator" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <Select value={requestFilter} onValueChange={(v) => setRequestFilter((v as string) ?? ALL)} items={filterItems}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="w-full sm:w-48">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -128,21 +128,26 @@ export default function ClientsPanel() {
           <TableHeader>
             <TableRow>
               <TableHead className="pl-4">Client</TableHead>
-              <TableHead>Operator</TableHead>
+              <TableHead className="hidden md:table-cell">Operator</TableHead>
               <TableHead>Requests</TableHead>
-              <TableHead>Open</TableHead>
+              <TableHead className="hidden sm:table-cell">Open</TableHead>
               <TableHead className="pr-4 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {shown.map((c) => (
               <TableRow key={c.id} className={c.active ? "" : "opacity-60"}>
-                <TableCell className="max-w-56 pl-4">
+                <TableCell className="max-w-40 pl-4 sm:max-w-56">
                   <button className="truncate text-left font-medium hover:underline" onClick={() => setViewing(c.id)}>{c.name}</button>
+                  {c.gstin && <p className="truncate font-mono text-xs text-muted-foreground">{c.gstin}</p>}
+                  {(c.email || c.phone) && (
+                    <p className="truncate text-xs text-muted-foreground">{[c.email, c.phone].filter(Boolean).join(" · ")}</p>
+                  )}
                   {c.notes && <p className="truncate text-xs text-muted-foreground">{c.notes}</p>}
+                  <p className="truncate text-xs text-muted-foreground md:hidden">Operator: {c.operator_name}</p>
                 </TableCell>
-                <TableCell className="text-sm">{c.operator_name}</TableCell>
-                <TableCell className="max-w-80 whitespace-normal">
+                <TableCell className="hidden text-sm md:table-cell">{c.operator_name}</TableCell>
+                <TableCell className="min-w-24 max-w-80 whitespace-normal">
                   <div className="flex flex-wrap gap-1">
                     {c.requests.map((r) => (
                       <Badge
@@ -157,9 +162,9 @@ export default function ClientsPanel() {
                     {c.requests.length === 0 && <span className="text-xs text-muted-foreground">—</span>}
                   </div>
                 </TableCell>
-                <TableCell>{c.open_tasks}</TableCell>
+                <TableCell className="hidden sm:table-cell">{c.open_tasks}</TableCell>
                 <TableCell className="pr-4 text-right whitespace-nowrap">
-                  <Button variant="ghost" size="icon" title="View" onClick={() => setViewing(c.id)}><Eye /></Button>
+                  <Button variant="ghost" size="icon" title="View" className="hidden sm:inline-flex" onClick={() => setViewing(c.id)}><Eye /></Button>
                   <Button variant="ghost" size="icon" title="Edit" onClick={() => openForm(c)}><Pencil /></Button>
                   <Button variant="ghost" size="icon" title="Delete" className="text-destructive hover:text-destructive" onClick={() => remove(c)}>
                     <Trash2 />

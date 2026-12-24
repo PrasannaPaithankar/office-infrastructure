@@ -29,7 +29,7 @@ export const api = {
   del: <T>(url: string) => request<T>("DELETE", url),
 }
 
-export type Operator = { id: number; name: string; username: string; email: string | null; active: number; open_tasks: number; clients: number }
+export type Operator = { id: number; name: string; username: string; email: string | null; phone: string | null; active: number; open_tasks: number; clients: number }
 export type OperatorUser = { id: number; name: string; username: string; email: string | null }
 
 export type RequestType = { id: number; name: string; clients: number; schedules: number }
@@ -45,6 +45,9 @@ export type ClientRequest = {
 export type Client = {
   id: number
   name: string
+  gstin: string
+  email: string
+  phone: string
   operator_id: number
   operator_name: string
   notes: string
@@ -82,6 +85,21 @@ export type Analytics = {
   operators: (Stats & { id: number; name: string; username: string; active: number; clients: number })[]
   requests: (Stats & { name: string })[]
   weeks: (Stats & { week: string })[]
+  gst: GstSummary
+}
+
+export type GstPeriod = { key: string; month: string; label: string; fy: string; fy_label: string }
+export type GstCounts = { clients: number; filed: number; not_filed: number; not_checked: number }
+export type GstSummary = { period: GstPeriod; totals: GstCounts; operators: Record<string, GstCounts>; last_checked: string | null }
+
+/** Last `n` return periods (`YYYY-MM`), newest first, starting with last month. */
+export function recentPeriods(n = 12) {
+  const d = new Date()
+  d.setDate(1)
+  return Array.from({ length: n }, () => {
+    d.setMonth(d.getMonth() - 1)
+    return { value: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, label: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }) }
+  })
 }
 
 export type EventStatus = "scheduled" | "active" | "closed"

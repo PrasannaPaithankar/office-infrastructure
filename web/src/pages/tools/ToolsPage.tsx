@@ -1,6 +1,6 @@
 import { Suspense } from "react"
 import { Link, Navigate, useParams } from "react-router-dom"
-import { ArrowLeft, ArrowRight, Boxes, LogOut } from "lucide-react"
+import { ArrowLeft, ArrowRight, Boxes } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -8,20 +8,15 @@ import { OperatorLogin, useOperatorSession } from "@/pages/operator/session"
 import { tools } from "@/tools/registry"
 
 export default function ToolsPage() {
-  const { operator, login, logout, loading } = useOperatorSession()
+  const { operator, login, loading } = useOperatorSession()
   if (loading) return null
   if (!operator) return <OperatorLogin onLogin={login} />
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Tools</h1>
-          <p className="text-sm text-muted-foreground">Utilities to help with your daily work.</p>
-        </div>
-        <Button variant="outline" onClick={logout}>
-          <LogOut /> Sign out
-        </Button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Tools</h1>
+        <p className="text-sm text-muted-foreground">Utilities to help with your daily work.</p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

@@ -44,3 +44,23 @@ export function findColumn(headers, candidates) {
 export const CLIENT_COLS = ['client name', 'client', 'customer', 'customer name'];
 export const OPERATOR_COLS = ['operator', 'operator username', 'operator email', 'operator name', 'username', 'assigned operator', 'assigned to'];
 export const REQUEST_COLS = ['requests', 'request', 'request types', 'services', 'service', 'tasks', 'requirements'];
+export const GSTIN_COLS = ['gstin', 'gst no', 'gst number', 'gstin no', 'gstin number', 'gst'];
+export const EMAIL_COLS = ['email', 'e-mail', 'email id', 'email address', 'mail', 'client email'];
+export const PHONE_COLS = ['phone', 'phone number', 'phone no', 'mobile', 'mobile number', 'mobile no', 'contact', 'contact number', 'client phone'];
+
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+/** One or more emails separated by , or ; → normalised "a@x.com, b@y.com", or { error }. */
+export function parseEmails(v) {
+  const list = String(v ?? '').split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const badOne = list.find((e) => !EMAIL_RE.test(e));
+  return badOne ? { error: `"${badOne}" is not a valid email` } : { value: [...new Set(list)].join(', ') };
+}
+
+/** Phone: digits with optional + ( ) - . and spaces, 7-15 digits. */
+export function parsePhone(v) {
+  const value = String(v ?? '').trim().replace(/\s+/g, ' ');
+  if (!value) return { value };
+  const digits = value.replace(/\D/g, '').length;
+  return /^\+?[\d\s().-]+$/.test(value) && digits >= 7 && digits <= 15 ? { value } : { error: `"${value}" is not a valid phone number` };
+}

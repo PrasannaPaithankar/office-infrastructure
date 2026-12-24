@@ -96,6 +96,31 @@ ensureColumn('events', 'repeat', "TEXT NOT NULL DEFAULT 'none'");
 ensureColumn('events', 'series_id', 'INTEGER');
 ensureColumn('event_tasks', 'client_id', 'INTEGER REFERENCES clients(id) ON DELETE SET NULL');
 db.exec('CREATE INDEX IF NOT EXISTS ix_event_tasks_client ON event_tasks(client_id)');
+ensureColumn('clients', 'gstin', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('clients', 'email', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('clients', 'phone', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('operators', 'phone', 'TEXT');
+
+// Emails sent to clients from the tools (a local log, not synced).
+db.exec(`CREATE TABLE IF NOT EXISTS client_emails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  operator_id INTEGER,
+  to_addr TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS ix_client_emails_client ON client_emails(client_id, sent_at)');
+
+// Filing tables fetched by the GST Filings tool (a local cache, not synced).
+db.exec(`CREATE TABLE IF NOT EXISTS gst_filings (
+  gstin TEXT NOT NULL,
+  fy TEXT NOT NULL,
+  label TEXT NOT NULL,
+  rows TEXT NOT NULL,
+  fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (gstin, fy)
+)`);
 
 export function tx(fn) {
   db.exec('BEGIN');

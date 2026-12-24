@@ -58,7 +58,8 @@ notepad .env
 | `APP_TIMEZONE` | IANA zone used in notification/email text, e.g. `Asia/Kolkata` |
 | `SCHEDULER_INTERVAL_SECONDS` | How often start/end times are checked (default 30) |
 | `DB_PATH` | SQLite file location (default `./data/notif.db`) |
-| `ADMIN_EMAIL`, `SMTP_*` | Optional. Also emails assignments/reminders to operators (if they have an email) and the incomplete-task report to the admin |
+| `ADMIN_EMAIL`, `SMTP_*` | Optional. Also emails assignments/reminders to operators (if they have an email) and the incomplete-task report to the admin. Required for **Draft email → Send mails** to clients in the GST tool (sent from `SMTP_FROM`, replies go to the sending operator's email) |
+| `HTTPS_PROXY`, `NO_PROXY` | Only if the server reaches the internet through a proxy (needed by the **GST Filings** tool for `services.gst.gov.in`). Put intranet hosts in `NO_PROXY` |
 
 Smoke test: `npm start` → should print `Notif listening on http://127.0.0.1:3000`. Stop with Ctrl+C.
 
@@ -66,7 +67,7 @@ Smoke test: `npm start` → should print `Notif listening on http://127.0.0.1:30
 
 ```powershell
 New-Item -ItemType Directory C:\notif\logs -Force
-nssm install Notif "C:\Program Files\nodejs\node.exe" "--env-file=.env src\index.js"
+nssm install Notif "C:\Program Files\nodejs\node.exe" "--use-env-proxy --env-file=.env src\index.js"
 nssm set Notif AppDirectory C:\notif\server
 nssm set Notif AppStdout C:\notif\logs\out.log
 nssm set Notif AppStderr C:\notif\logs\err.log
@@ -79,7 +80,7 @@ nssm start Notif
 Grant the service's user **Modify** rights on `C:\notif\server\data`.
 
 *Without NSSM:* create a Task Scheduler task → Trigger "At startup", Action
-`node.exe --env-file=.env src\index.js`, "Start in" `C:\notif\server`, "Run whether user is logged on or not".
+`node.exe --use-env-proxy --env-file=.env src\index.js`, "Start in" `C:\notif\server`, "Run whether user is logged on or not".
 
 ## 5. IIS site
 
@@ -93,12 +94,13 @@ Grant the service's user **Modify** rights on `C:\notif\server\data`.
 
 ## 6. First run checklist
 
-1. Admin → **Operators → Add operator**: name, username, password (email optional). Or *Import* a
-   CSV/XLSX with `name`, `username`, `password`, `email` columns. Share the credentials with operators.
-2. Admin → **Clients**: add clients with their operator and requests (e.g. *Tax 1*, *Registration 2*),
-   or *Import* a CSV/XLSX with `Client Name`, `Operator`, `Requests` (separated by `;` or `,`), `Notes`
-   and any other columns (*Import template* downloads a sample). `Operator` may be the username, full
-   name or email. Unknown request names are created automatically.
+1. Admin → **Operators → Add operator**: name, username, password (email and phone optional). Or *Import* a
+   CSV/XLSX with `name`, `username`, `password`, `email`, `phone` columns. Share the credentials with operators.
+2. Admin → **Clients**: add clients with their GSTIN (optional), email (several allowed, comma-separated),
+   phone, operator and requests (e.g. *Tax 1*, *Registration 2*), or *Import* a CSV/XLSX with
+   `Client Name`, `GSTIN`, `Email`, `Phone`, `Operator`, `Requests`
+   (separated by `;` or `,`), `Notes` and any other columns (*Import template* downloads a sample).
+   `Operator` may be the username, full name or email. Unknown request names are created automatically.
 3. Admin → **Tasks → New task**: pick a request, name, start/end and repeat (none, daily, weekly,
    monthly, quarterly, yearly). Open it → **Start now** to test immediately, then sign in on the
    **Operator** tab as that operator (admin and operator sessions are separate, so both can be signed
@@ -119,6 +121,26 @@ and a per-request breakdown.
 
 State lives in SQLite, so restarts are safe: missed start/end times are processed on the next tick.
 
+**Tools → GST Filings** lists clients that have a GSTIN (the operator's own first). Picking one loads
+its financial years from the public GST portal search; **Fetch missing years** downloads each year's
+return-filing table (GSTR-1, GSTR-3B, … by month), solving the portal CAPTCHA with built-in OCR (up to
+5 tries per year). If OCR can't read it, a dialog shows the image with the best guess for the operator
+to confirm. Fetched tables are cached in the database (shown instantly next time, refresh any year by
+clicking it) and can be downloaded as CSV. The server needs outbound HTTPS to `services.gst.gov.in`.
+
+The tool opens on **All clients**: pick a return period (default: last month, whose returns are due
+this month) and click **Fetch all clients**. A background job (one at a time, shared by all operators,
+keeps running if the page is closed) fetches that period's financial year for every client with a
+GSTIN. The report lists each client's GSTR-1 and GSTR-3B status with the operator, **not filed first**,
+then not checked, then filed; failed clients can be retried, and the list exported as CSV. Admin →
+**Operators → Performance** shows the same filed / not filed / not checked counts per operator.
+
+To email clients, tick them in the report (or just click **Draft email** — not-filed clients with an
+email are pre-selected), write a subject/body and insert fields such as *Client name*, *GSTIN*,
+*GSTR-3B status* or *Operator phone*, which are filled in per client. While drafting, clicking a client
+opens their personalised email for editing. **Send mails** sends to the ticked clients (needs `SMTP_*`);
+each row then shows when it was last emailed. The template is remembered in the browser.
+
 ## 8. Updating
 
 ```powershell
@@ -136,6 +158,12 @@ nssm start Notif
 - **Operator forgot password** → Admin → Operators → Edit → set a new password.
 - **Sync fails with a certificate error** → the laptop's Node doesn't trust the intranet CA; set
   `NODE_EXTRA_CA_CERTS=C:\path\to\corp-root-ca.pem` in the laptop's environment.
+- **GST Filings: "Could not reach the GST portal"** → the server has no internet route. Set
+  `HTTPS_PROXY=http://proxy:port` (and `NO_PROXY=localhost,127.0.0.1,<intranet hosts>`) in `.env` and
+  make sure Node starts with `--use-env-proxy` (as in section 4). Behind TLS inspection, also set
+  `NODE_EXTRA_CA_CERTS`. To find the proxy, run `netsh winhttp show proxy` or check the browser's
+  proxy settings on that machine; `ECONNRESET` usually means a firewall blocked a direct connection.
+  The error message and `logs\err.log` (`[gst]` lines) say which case applies.
 
 ## 10. Laptop offline copy & database sync
 

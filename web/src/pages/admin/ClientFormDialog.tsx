@@ -21,7 +21,7 @@ type Props = {
 }
 
 export default function ClientFormDialog({ open, client, operators, requests, onOpenChange, onSaved, onRequestsChanged }: Props) {
-  const [form, setForm] = useState({ name: "", operator_id: "", notes: "", active: true })
+  const [form, setForm] = useState({ name: "", gstin: "", email: "", phone: "", operator_id: "", notes: "", active: true })
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [newRequest, setNewRequest] = useState("")
   const [saving, setSaving] = useState(false)
@@ -30,8 +30,8 @@ export default function ClientFormDialog({ open, client, operators, requests, on
     if (!open) return
     setForm(
       client
-        ? { name: client.name, operator_id: String(client.operator_id), notes: client.notes, active: !!client.active }
-        : { name: "", operator_id: "", notes: "", active: true },
+        ? { name: client.name, gstin: client.gstin, email: client.email ?? "", phone: client.phone ?? "", operator_id: String(client.operator_id), notes: client.notes, active: !!client.active }
+        : { name: "", gstin: "", email: "", phone: "", operator_id: "", notes: "", active: true },
     )
     setSelected(new Set(client?.requests.map((r) => r.request_id) ?? []))
     setNewRequest("")
@@ -86,7 +86,7 @@ export default function ClientFormDialog({ open, client, operators, requests, on
           <DialogDescription>Pick the requests this client needs. Each request can be reassigned to another operator from the client view.</DialogDescription>
         </DialogHeader>
         <form id="client-form" onSubmit={save} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="cl-name">Client name</Label>
               <Input id="cl-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -105,6 +105,37 @@ export default function ClientFormDialog({ open, client, operators, requests, on
                   {activeOps.map((o) => <SelectItem key={o.id} value={String(o.id)}>{o.name}</SelectItem>)}
                 </SelectContent>
               </Select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="cl-gstin">GSTIN <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Input
+              id="cl-gstin"
+              className="font-mono uppercase"
+              maxLength={15}
+              placeholder="e.g. 27AAACR5055K1Z7"
+              pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz1-9A-Ja-j][0-9A-Za-z]"
+              title="15-character GSTIN"
+              value={form.gstin}
+              onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase().trim() })}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="cl-email">Email</Label>
+              <Input
+                id="cl-email"
+                placeholder="accounts@client.com"
+                title="One or more emails, separated by commas"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cl-phone">Phone</Label>
+              <Input id="cl-phone" type="tel" placeholder="+91 98765 43210" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
             </div>
           </div>
 

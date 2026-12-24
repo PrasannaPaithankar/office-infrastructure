@@ -8,7 +8,10 @@ At the **end**, open items are flagged incomplete, operators get a reminder and 
 - **Admin** tab — password login; Tasks (scheduling), Clients (requests, per-request operator
   reassignment, CSV/XLSX import), Operators (performance analytics + account management)
 - **Operator** tab — operator login; task lists, tick off items, reminders
-- **Tools** tab — operator utilities (see [docs/TOOLS_PLAN.md](docs/TOOLS_PLAN.md))
+- **Tools** tab — operator utilities, starting with **GST Filings** (a client's GSTR filing status per
+  financial year from the GST portal, CAPTCHA read by OCR; *Fetch all clients* builds a not-filed-first
+  report per return period, from which templated emails can be drafted and sent to selected clients).
+  Adding tools: [docs/TOOLS_PLAN.md](docs/TOOLS_PLAN.md)
 - **Sync database** — a laptop can run an offline copy and merge it both ways with the main server
   ([setup](docs/DEPLOYMENT.md#10-laptop-offline-copy--database-sync))
 

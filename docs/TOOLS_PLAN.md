@@ -4,6 +4,11 @@ The **Tools** tab is a launcher for small utilities for operators. It requires o
 (same session as the Operator tab). Each tool is a self-contained module registered in one place;
 the cards and routes are generated from that registry.
 
+**Reference implementation:** *GST Filings*. UI in `web/src/tools/gst-filings/index.tsx`; API in
+`server/src/tools/gst.js` (with `gst-portal.js` and `captcha-ocr.js`), mounted at `/api/tools/gst`.
+It reads app data (clients and their GSTIN), calls an external service, and caches results in its own
+table (`gst_filings`). Copy its structure for new tools.
+
 ## 1. Frontend: tool registry (in place)
 
 [`web/src/tools/registry.ts`](../web/src/tools/registry.ts) exports a `tools` array:

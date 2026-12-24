@@ -1,28 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
 import { UserRound } from "lucide-react"
 import LoginCard from "@/components/LoginCard"
-import { api, type OperatorUser } from "@/lib/api"
+import { useSession } from "@/lib/session"
 
 export function useOperatorSession() {
-  const [operator, setOperator] = useState<OperatorUser | null | undefined>(undefined)
-
-  useEffect(() => {
-    api
-      .get<{ authenticated: boolean; operator?: OperatorUser }>("/operator/me")
-      .then((r) => setOperator(r.operator ?? null))
-      .catch(() => setOperator(null))
-  }, [])
-
-  const login = useCallback(async (v: Record<string, string>) => {
-    setOperator(await api.post<OperatorUser>("/operator/login", v))
-  }, [])
-
-  const logout = useCallback(async () => {
-    await api.post("/operator/logout")
-    setOperator(null)
-  }, [])
-
-  return { operator, login, logout, loading: operator === undefined }
+  const { operator, operatorLogin, operatorLogout } = useSession()
+  return { operator, login: operatorLogin, logout: operatorLogout, loading: operator === undefined }
 }
 
 export function OperatorLogin({ onLogin }: { onLogin: (v: Record<string, string>) => Promise<void> }) {

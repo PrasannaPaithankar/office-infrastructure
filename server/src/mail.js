@@ -10,8 +10,10 @@ const transport = enabled
     })
   : null;
 
-export async function sendMail(to, subject, text) {
+export const mailEnabled = enabled;
+
+export async function sendMail(to, subject, text, { replyTo } = {}) {
   if (!enabled) return false;
-  await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text });
+  await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text, replyTo: replyTo || undefined });
   return true;
 }

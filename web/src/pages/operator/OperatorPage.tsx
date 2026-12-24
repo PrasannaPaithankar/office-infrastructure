@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { CalendarClock, CheckCircle2, ClipboardList, LogOut } from "lucide-react"
+import { CalendarClock, CheckCircle2, ClipboardList } from "lucide-react"
 import { toast } from "sonner"
 import NotificationList from "@/components/NotificationList"
 import { StatusBadge } from "@/components/StatusBadge"
-import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -12,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { OperatorLogin, useOperatorSession } from "./session"
 
 export default function OperatorPage() {
-  const { operator, login, logout, loading } = useOperatorSession()
+  const { operator, login, loading } = useOperatorSession()
   const [lists, setLists] = useState<TaskList[]>([])
   const [notes, setNotes] = useState<Notification[]>([])
 
@@ -61,16 +60,11 @@ export default function OperatorPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Hi, {operator.name.split(" ")[0]}</h1>
-          <p className="text-sm text-muted-foreground">
-            {openCount ? `You have ${openCount} open task${openCount === 1 ? "" : "s"}.` : "You're all caught up."}
-          </p>
-        </div>
-        <Button variant="outline" onClick={logout}>
-          <LogOut /> Sign out
-        </Button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Hi, {operator.name.split(" ")[0]}</h1>
+        <p className="text-sm text-muted-foreground">
+          {openCount ? `You have ${openCount} open task${openCount === 1 ? "" : "s"}.` : "You're all caught up."}
+        </p>
       </div>
 
       <NotificationList items={notes} onDismiss={dismiss} />

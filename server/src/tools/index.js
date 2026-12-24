@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireOperator } from '../auth.js';
+import gst from './gst.js';
 
 /**
  * Server side of the Tools tab. Mount each tool's router here, e.g.
@@ -9,5 +10,6 @@ import { requireOperator } from '../auth.js';
  */
 const tools = Router();
 tools.use(requireOperator);
+tools.use('/gst', gst);
 
 export default tools;

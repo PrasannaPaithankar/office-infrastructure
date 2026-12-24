@@ -125,7 +125,7 @@ export default function EventFormDialog({ open, event, onOpenChange, onSaved }: 
             <Label htmlFor="ev-desc">Description</Label>
             <Textarea id="ev-desc" rows={2} value={form.description} onChange={set("description")} placeholder="Optional" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="ev-start">Start</Label>
               <Input id="ev-start" type="datetime-local" required value={form.start_at} onChange={set("start_at")} disabled={started} />

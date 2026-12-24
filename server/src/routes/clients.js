@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { db, tx } from '../db.js';
-import { readSheet, findColumn, CLIENT_COLS, OPERATOR_COLS, REQUEST_COLS } from '../parse.js';
+import { readSheet, findColumn, parseEmails, parsePhone, CLIENT_COLS, EMAIL_COLS, GSTIN_COLS, OPERATOR_COLS, PHONE_COLS, REQUEST_COLS } from '../parse.js';
+import { GSTIN_PATTERN, normaliseGstin } from '../tools/gst-portal.js';
 
 // Mounted inside the admin router (already behind requireAdmin).
 const r = Router();
@@ -59,7 +60,7 @@ function clientRequests(clientId) {
     WHERE cr.client_id = ? ORDER BY r.name`).all(clientId);
 }
 
-const CLIENT_SQL = `SELECT c.id, c.name, c.operator_id, o.name AS operator_name, c.notes, c.details, c.active,
+const CLIENT_SQL = `SELECT c.id, c.name, c.gstin, c.email, c.phone, c.operator_id, o.name AS operator_name, c.notes, c.details, c.active,
     (SELECT COUNT(*) FROM event_tasks t WHERE t.client_id = c.id AND t.status = 'open') AS open_tasks
   FROM clients c JOIN operators o ON o.id = c.operator_id`;
 const shapeClient = (c) => ({ ...c, details: JSON.parse(c.details), requests: clientRequests(c.id) });
@@ -83,9 +84,15 @@ function validateClient(body) {
   const name = String(body?.name ?? '').trim();
   const operatorId = Number(body?.operator_id);
   const requestIds = [...new Set((body?.requests ?? []).map(Number).filter(Boolean))];
+  const gstin = normaliseGstin(body?.gstin);
+  const email = parseEmails(body?.email);
+  const phone = parsePhone(body?.phone);
   if (!name) return { error: 'Client name is required' };
+  if (gstin && !GSTIN_PATTERN.test(gstin)) return { error: 'GSTIN must be a valid 15-character GSTIN' };
+  if (email.error) return { error: `Email: ${email.error}` };
+  if (phone.error) return { error: `Phone: ${phone.error}` };
   if (!operatorExists(operatorId)) return { error: 'Please choose an operator' };
-  return { name, operatorId, notes: String(body?.notes ?? '').trim(), active: body?.active === false ? 0 : 1, requestIds };
+  return { name, gstin, email: email.value, phone: phone.value, operatorId, notes: String(body?.notes ?? '').trim(), active: body?.active === false ? 0 : 1, requestIds };
 }
 
 /** Replace the client's request set, keeping operator overrides for requests that stay. */
@@ -121,8 +128,8 @@ r.post('/clients', (req, res) => {
   if (v.error) return bad(res, v.error);
   try {
     const id = tx(() => {
-      const { lastInsertRowid } = db.prepare('INSERT INTO clients (name, operator_id, notes, active) VALUES (?, ?, ?, ?)')
-        .run(v.name, v.operatorId, v.notes, v.active);
+      const { lastInsertRowid } = db.prepare('INSERT INTO clients (name, gstin, email, phone, operator_id, notes, active) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(v.name, v.gstin, v.email, v.phone, v.operatorId, v.notes, v.active);
       setRequests(Number(lastInsertRowid), v.requestIds);
       return Number(lastInsertRowid);
     });
@@ -138,7 +145,8 @@ r.put('/clients/:id', (req, res) => {
   if (v.error) return bad(res, v.error);
   try {
     const moved = tx(() => {
-      db.prepare('UPDATE clients SET name = ?, operator_id = ?, notes = ?, active = ? WHERE id = ?').run(v.name, v.operatorId, v.notes, v.active, id);
+      db.prepare('UPDATE clients SET name = ?, gstin = ?, email = ?, phone = ?, operator_id = ?, notes = ?, active = ? WHERE id = ?')
+        .run(v.name, v.gstin, v.email, v.phone, v.operatorId, v.notes, v.active, id);
       setRequests(id, v.requestIds);
       return syncOpenTasks(id);
     });
@@ -180,6 +188,9 @@ r.post('/clients/import', upload.single('file'), async (req, res) => {
     client: findColumn(headers, CLIENT_COLS),
     operator: findColumn(headers, OPERATOR_COLS),
     requests: findColumn(headers, REQUEST_COLS),
+    gstin: findColumn(headers, GSTIN_COLS),
+    email: findColumn(headers, EMAIL_COLS),
+    phone: findColumn(headers, PHONE_COLS),
     notes: findColumn(headers, ['notes', 'note', 'remarks', 'comments']),
   };
   if (!col.client || !col.operator) return bad(res, 'File must contain "Client Name" and "Operator" columns');
@@ -195,10 +206,16 @@ r.post('/clients/import', upload.single('file'), async (req, res) => {
     const operatorId = lookup.get(opRaw.toLowerCase());
     if (!name) return errors.push(`Row ${i + 2}: client name is empty`), [];
     if (!operatorId) return errors.push(`Row ${i + 2}: unknown operator "${opRaw}"`), [];
+    const gstin = col.gstin ? normaliseGstin(row[col.gstin]) : '';
+    if (gstin && !GSTIN_PATTERN.test(gstin)) return errors.push(`Row ${i + 2}: invalid GSTIN "${gstin}"`), [];
+    const email = col.email ? parseEmails(row[col.email]) : { value: '' };
+    if (email.error) return errors.push(`Row ${i + 2}: ${email.error}`), [];
+    const phone = col.phone ? parsePhone(row[col.phone]) : { value: '' };
+    if (phone.error) return errors.push(`Row ${i + 2}: ${phone.error}`), [];
     const requests = col.requests ? String(row[col.requests] ?? '').split(/[,;|\n]/).map((s) => s.trim().replace(/\s+/g, ' ')).filter(Boolean) : [];
     const used = new Set(Object.values(col));
     const details = Object.fromEntries(Object.entries(row).filter(([k, v]) => !used.has(k) && v));
-    return [{ name, operatorId, requests, notes: col.notes ? String(row[col.notes] ?? '').trim() : '', details }];
+    return [{ name, gstin, email: email.value, phone: phone.value, operatorId, requests, notes: col.notes ? String(row[col.notes] ?? '').trim() : '', details }];
   });
   if (errors.length) return bad(res, `${errors.length} row(s) have problems`, { details: errors.slice(0, 50) });
 
@@ -208,14 +225,14 @@ r.post('/clients/import', upload.single('file'), async (req, res) => {
         db.prepare('INSERT OR IGNORE INTO requests (name) VALUES (?)').run(n);
         return db.prepare('SELECT id FROM requests WHERE name = ?').get(n).id;
       });
-      const existing = db.prepare('SELECT id, notes FROM clients WHERE name = ?').get(it.name);
+      const existing = db.prepare('SELECT id, notes, gstin, email, phone FROM clients WHERE name = ?').get(it.name);
       let id = existing?.id;
       if (existing) {
-        db.prepare('UPDATE clients SET operator_id = ?, notes = ?, details = ? WHERE id = ?')
-          .run(it.operatorId, it.notes || existing.notes, JSON.stringify(it.details), id);
+        db.prepare('UPDATE clients SET operator_id = ?, notes = ?, gstin = ?, email = ?, phone = ?, details = ? WHERE id = ?')
+          .run(it.operatorId, it.notes || existing.notes, it.gstin || existing.gstin, it.email || existing.email, it.phone || existing.phone, JSON.stringify(it.details), id);
       } else {
-        id = Number(db.prepare('INSERT INTO clients (name, operator_id, notes, details) VALUES (?, ?, ?, ?)')
-          .run(it.name, it.operatorId, it.notes, JSON.stringify(it.details)).lastInsertRowid);
+        id = Number(db.prepare('INSERT INTO clients (name, gstin, email, phone, operator_id, notes, details) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(it.name, it.gstin, it.email, it.phone, it.operatorId, it.notes, JSON.stringify(it.details)).lastInsertRowid);
       }
       const ins = db.prepare('INSERT OR IGNORE INTO client_requests (client_id, request_id) VALUES (?, ?)');
       for (const rid of reqIds) ins.run(id, rid);

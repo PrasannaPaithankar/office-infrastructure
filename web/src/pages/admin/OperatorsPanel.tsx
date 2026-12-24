@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { api, type Operator } from "@/lib/api"
 
-const EMPTY = { name: "", username: "", email: "", password: "", active: true }
+const EMPTY = { name: "", username: "", email: "", phone: "", password: "", active: true }
 
 export default function OperatorsPanel() {
   const [ops, setOps] = useState<Operator[]>([])
@@ -26,11 +26,11 @@ export default function OperatorsPanel() {
 
   const openForm = (op: Operator | null) => {
     setEditing(op)
-    setForm(op ? { name: op.name, username: op.username, email: op.email ?? "", password: "", active: !!op.active } : EMPTY)
+    setForm(op ? { name: op.name, username: op.username, email: op.email ?? "", phone: op.phone ?? "", password: "", active: !!op.active } : EMPTY)
     setOpen(true)
   }
 
-  const set = (k: "name" | "username" | "email" | "password") => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const set = (k: "name" | "username" | "email" | "phone" | "password") => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }))
 
   const save = async (e: React.FormEvent) => {
@@ -73,14 +73,14 @@ export default function OperatorsPanel() {
 
   return (
     <Card className="gap-0 py-0">
-      <div className="flex items-center justify-between border-b p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
         <div>
           <h2 className="font-semibold">Operators</h2>
           <p className="text-sm text-muted-foreground">Operators sign in on the Operator tab to work on their tasks.</p>
         </div>
         <div className="flex gap-2">
           <input ref={fileRef} type="file" accept=".csv,.xlsx" className="hidden" onChange={(e) => importFile(e.target.files?.[0])} />
-          <Button variant="outline" title="CSV/XLSX with name, username, password, email columns" onClick={() => fileRef.current?.click()}>
+          <Button variant="outline" title="CSV/XLSX with name, username, password, email, phone columns" onClick={() => fileRef.current?.click()}>
             <Upload /> Import
           </Button>
           <Button onClick={() => openForm(null)}>
@@ -93,17 +93,18 @@ export default function OperatorsPanel() {
         <div className="flex flex-col items-center gap-2 py-16 text-center">
           <Users className="size-8 text-muted-foreground" />
           <p className="font-medium">No operators yet</p>
-          <p className="text-sm text-muted-foreground">Add operators, or import a CSV/Excel with name, username, password and email columns.</p>
+          <p className="text-sm text-muted-foreground">Add operators, or import a CSV/Excel with name, username, password, email and phone columns.</p>
         </div>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead className="pl-4">Name</TableHead>
-              <TableHead>Username</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Clients</TableHead>
-              <TableHead>Open tasks</TableHead>
+              <TableHead className="hidden md:table-cell">Username</TableHead>
+              <TableHead className="hidden lg:table-cell">Email</TableHead>
+              <TableHead className="hidden lg:table-cell">Phone</TableHead>
+              <TableHead className="hidden sm:table-cell">Clients</TableHead>
+              <TableHead className="hidden sm:table-cell">Open tasks</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="pr-4 text-right">Actions</TableHead>
             </TableRow>
@@ -111,11 +112,18 @@ export default function OperatorsPanel() {
           <TableBody>
             {ops.map((op) => (
               <TableRow key={op.id}>
-                <TableCell className="pl-4 font-medium">{op.name}</TableCell>
-                <TableCell className="font-mono text-xs">{op.username}</TableCell>
-                <TableCell className="text-muted-foreground">{op.email || "—"}</TableCell>
-                <TableCell>{op.clients}</TableCell>
-                <TableCell>{op.open_tasks}</TableCell>
+                <TableCell className="pl-4">
+                  <p className="font-medium">{op.name}</p>
+                  <p className="font-mono text-xs text-muted-foreground md:hidden">{op.username}</p>
+                  {(op.email || op.phone) && (
+                    <p className="text-xs text-muted-foreground lg:hidden">{[op.email, op.phone].filter(Boolean).join(" · ")}</p>
+                  )}
+                </TableCell>
+                <TableCell className="hidden font-mono text-xs md:table-cell">{op.username}</TableCell>
+                <TableCell className="hidden text-muted-foreground lg:table-cell">{op.email || "—"}</TableCell>
+                <TableCell className="hidden text-muted-foreground lg:table-cell">{op.phone || "—"}</TableCell>
+                <TableCell className="hidden sm:table-cell">{op.clients}</TableCell>
+                <TableCell className="hidden sm:table-cell">{op.open_tasks}</TableCell>
                 <TableCell>
                   <Badge variant={op.active ? "secondary" : "outline"}>{op.active ? "Active" : "Inactive"}</Badge>
                 </TableCell>
@@ -142,7 +150,7 @@ export default function OperatorsPanel() {
               <Label htmlFor="op-name">Full name</Label>
               <Input id="op-name" required value={form.name} onChange={set("name")} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="op-username">Username</Label>
                 <Input id="op-username" required autoComplete="off" value={form.username} onChange={set("username")} />
@@ -161,9 +169,15 @@ export default function OperatorsPanel() {
                 />
               </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="op-email">Email <span className="font-normal text-muted-foreground">(optional, for email reminders)</span></Label>
-              <Input id="op-email" type="email" value={form.email} onChange={set("email")} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="op-email">Email <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <Input id="op-email" type="email" value={form.email} onChange={set("email")} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="op-phone">Phone <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <Input id="op-phone" type="tel" value={form.phone} onChange={set("phone")} />
+              </div>
             </div>
             {editing && (
               <label className="flex items-center gap-2 text-sm">
